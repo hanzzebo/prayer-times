@@ -1,5 +1,5 @@
 import { I18N } from './i18n.js';
-import { sec, computeNext } from './times.js';
+import { sec, computeNext, doy, zoned, KEYS, SECTIONS, PRAYERS as PRAYER_IDX } from './times.js';
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => document.querySelectorAll(s);
@@ -14,32 +14,21 @@ const restart = (el, cls) => { if (RM || !el) return; el.classList.remove(cls); 
 /* ---------- city pages (scripts/build-pages.mjs): the page names its city and language ---------- */
 const PAGE_CITY = document.documentElement.dataset.city || null;
 const PAGE_LANG = document.documentElement.lang;
-const SECTIONS = { id: 'jadwal-sholat/', en: 'en/prayer-times/' }; // same paths as build-pages.mjs
 
 /* ---------- language ---------- */
-// English first; a city page keeps its own language so its text and the app agree
-let LANG = store.get('lang') || (PAGE_CITY ? PAGE_LANG : 'en');
+// the phone's language (Indonesian, else English); a city page keeps its own language so its text and the app agree
+let LANG = store.get('lang') || (PAGE_CITY ? PAGE_LANG : /^id\b/i.test(navigator.language || '') ? 'id' : 'en');
 const t = (k, v = {}) => (I18N[LANG][k] ?? k).replace(/\{(\w+)\}/g, (_, x) => v[x] ?? '');
 const LOC = () => (LANG === 'id' ? 'id-ID' : 'en-GB');
 
-/* ---------- time in the selected city's zone (not the phone's) ---------- */
-const TZ = { WIB: 'Asia/Jakarta', WITA: 'Asia/Makassar', WIT: 'Asia/Jayapura' };
-const fmtCache = {};
-function zoned(zone, date = new Date()) {
-  const f = fmtCache[zone] || (fmtCache[zone] = new Intl.DateTimeFormat('en-US', {
-    timeZone: TZ[zone], hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric',
-  }));
-  const p = Object.fromEntries(f.formatToParts(date).map((x) => [x.type, x.value]));
-  return { y: +p.year, m: +p.month, d: +p.day, s: (+p.hour % 24) * 3600 + +p.minute * 60 + +p.second };
-}
-const doy = (y, m, d) => (Date.UTC(y, m - 1, d) - Date.UTC(y, 0, 1)) / 864e5;
+/* ---------- dates (time in the selected city's zone comes from zoned() in times.js) ---------- */
 const shift = (y, m, d, n) => { const x = new Date(Date.UTC(y, m - 1, d + n)); return { y: x.getUTCFullYear(), m: x.getUTCMonth() + 1, d: x.getUTCDate() }; };
 const utcNoon = ({ y, m, d }) => new Date(Date.UTC(y, m - 1, d, 12));
-const fmtDur = (s) => [Math.floor(s / 3600), Math.floor((s % 3600) / 60), s % 60].map((n) => String(n).padStart(2, '0')).join(':');
-const dateFmt = (opts, cal) => new Intl.DateTimeFormat(LOC() + (cal ? '-u-ca-' + cal : ''), { timeZone: 'UTC', ...opts });
+const dateFmts = {}; // built once per language, calendar and options: the month grid asks for 31 Hijri dates
+const dateFmt = (opts, cal) => { const loc = LOC() + (cal ? '-u-ca-' + cal : ''); return (dateFmts[loc + JSON.stringify(opts)] ??= new Intl.DateTimeFormat(loc, { timeZone: 'UTC', ...opts })); };
+const esc = (x) => x.replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
 
 /* ---------- prayers ---------- */
-const KEYS = ['imsak', 'subuh', 'terbit', 'dzuhur', 'ashar', 'maghrib', 'isya'];
 const pname = (i) => t('pr.' + KEYS[i]);
 
 /* ---------- data ---------- */
@@ -51,7 +40,8 @@ async function loadYear(id, y) {
     const p = fetch(`data/${key}.json`)
       .then((r) => (r.ok ? r.json() : r.status === 404 ? null : undefined))
       .catch(() => undefined);
-    p.then((v) => { if (v === undefined) yearCache.delete(key); }); // retry later instead of caching a failure
+    // retry later instead of caching a failure or a year not out yet: the app can stay open in the background for weeks
+    p.then((v) => { if (v == null) yearCache.delete(key); });
     yearCache.set(key, p);
   }
   return yearCache.get(key); // json, null (not published) or undefined (network failure)
@@ -88,7 +78,7 @@ function toast(msg, action, kick = '') {
   $('#tkick').textContent = kick;
   toastEl.classList.remove('show'); void toastEl.offsetWidth; // replay the opening when a toast replaces another
   toastFn = action && action.fn;
-  $('#tact').textContent = action ? action.label : '';
+  $('#tact').ariaLabel = $('#tact').title = action ? action.label : '';
   $('#tact').style.display = action ? '' : 'none';
   toastEl.classList.remove('drag');
   toastEl.style.transform = toastEl.style.opacity = '';
@@ -98,7 +88,7 @@ function toast(msg, action, kick = '') {
 }
 function armToast() { clearTimeout(toastTimer); if (toastWait) toastTimer = setTimeout(hideToast, toastWait); }
 function hideToast() { clearTimeout(toastTimer); toastEl.classList.remove('show', 'drag'); toastEl.style.transform = toastEl.style.opacity = ''; }
-$('#tact').addEventListener('click', () => { if (toastFn) toastFn(); hideToast(); });
+$('#tact').addEventListener('click', () => { const fn = toastFn; hideToast(); if (fn) fn(); });
 $('#tx').addEventListener('click', hideToast);
 // swipe up or sideways to dismiss; the timer pauses while the toast is held or hovered
 let drag = null;
@@ -139,10 +129,9 @@ toastEl.addEventListener('mouseleave', () => { if (!drag && toastEl.classList.co
 
 
 /* ---------- today state ---------- */
-const state = { today: null, times: null, tmrw: null, yday: null, next: -1, selOffset: 0, status: 'loading' };
+const state = { today: null, times: null, tmrw: null, yday: null, next: -1, status: 'loading' };
 const AR = ['', 'الفجر', '', 'الظهر', 'العصر', 'المغرب', 'العشاء'];
 const ART = { 1: 'fajr', 3: 'dhuhr', 4: 'asr', 5: 'maghrib', 6: 'isha' };
-const PRAYER_IDX = [1, 3, 4, 5, 6];
 const PREVIEW = new URLSearchParams(location.search).get('prayer'); // ?prayer=fajr|dhuhr|asr|maghrib|isha to preview a painting
 
 async function loadToday() {
@@ -155,6 +144,23 @@ async function loadToday() {
   state.next = -1;
   renderStatic(); tick(true);
 }
+
+/* a painting that fails to load (offline before it was cached) leaves its traced grid looping instead of a
+   broken-image icon; cards get a copy of the hero's grid. A later successful load clears it */
+const ARTBOX = '.th, .art';
+function artFailed(i) {
+  const box = i.closest(ARTBOX); if (!box) return;
+  i.classList.add('broken'); box.classList.add('noart');
+  if (box.matches('.th') && !box.querySelector('.grid')) {
+    const g = $('#sky .grid').cloneNode(true); g.setAttribute('preserveAspectRatio', 'xMidYMid slice'); g.setAttribute('aria-hidden', 'true'); box.append(g);
+  }
+}
+addEventListener('error', (e) => { if (e.target.tagName === 'IMG') artFailed(e.target); }, true);
+addEventListener('load', (e) => {
+  const i = e.target, box = i.tagName === 'IMG' && i.closest(ARTBOX); if (!box) return;
+  i.classList.remove('broken'); if (!box.querySelector('img.broken')) box.classList.remove('noart');
+}, true);
+$$('.th img, .art img').forEach((i) => { if (i.complete && !i.naturalWidth) artFailed(i); }); // failed before this script ran
 
 /* the next prayer's painting arrives as its line drawing on the construction grid, then fills in */
 let artName = '', artTimer;
@@ -187,10 +193,12 @@ function human(s) {
 
 let lastMin = -1;
 const BASE_TITLE = document.title;
+// the page's own title only while it fits: its language, and on a city page while its city and month are shown (#seo)
+const baseTitle = () => (LANG === PAGE_LANG && !$('#seo')?.hidden ? BASE_TITLE : t('title'));
 function tick(force) {
   if (!city) return;
   const z = zoned(city.z);
-  if (state.today && (z.d !== state.today.d || z.m !== state.today.m)) return loadToday(); // midnight rollover
+  if (state.today && (z.d !== state.today.d || z.m !== state.today.m)) { drawMonth(); return loadToday(); } // midnight rollover
   if (state.status !== 'ok') return;
   const T = state.times, s = z.s;
 
@@ -205,12 +213,12 @@ function tick(force) {
     $('#mname2').textContent = `${pname(n.i)} ${$('#htime').textContent}`;
     setArt(PREVIEW && Object.values(ART).includes(PREVIEW) ? PREVIEW : ART[n.i], changed || !artName); // also draws in when the app opens
     if (changed) { restart($('.plate'), 'swap'); buzz(10); }
-    if (state.selOffset === 0) drawList();
+    drawList();
     drawFive();
     lastMin = -1;
   }
 
-  if (n.target == null) { $('#hcount').textContent = ''; $('#ringmin').textContent = ''; document.title = BASE_TITLE; return; }
+  if (n.target == null) { $('#hcount').textContent = ''; $('#ringmin').textContent = ''; document.title = baseTitle(); return; }
   const left = Math.max(0, n.target - s), min = Math.ceil(left / 60);
   const k = Math.min(1, Math.max(0, (s - n.prev) / (n.target - n.prev)));
   $('#sky').classList.toggle('is-soon', left <= 1800);
@@ -220,7 +228,7 @@ function tick(force) {
   lastMin = min;
   $('#hcount').textContent = human(left);
   $('#mcount').textContent = `${t('in')} ${human(left)}`;
-  document.title = `${pname(n.i)} ${t('in')} ${human(left)} · ${BASE_TITLE}`;
+  document.title = `${pname(n.i)} ${t('in')} ${human(left)} · ${baseTitle()}`;
   $('#ringmin').textContent = min >= 60 ? Math.floor(min / 60) + 'h' : min + 'm';
   $('#ringarc').setAttribute('stroke-dasharray', `${(k * 100).toFixed(1)} 100`);
   drawSun(s);
@@ -243,7 +251,7 @@ function renderStatic() {
     $('#hname').textContent = '—'; $('#har').textContent = ''; $('#htime').textContent = '--:--'; $('#htmrw').textContent = ''; $('#hcount').textContent = '';
   }
   $('#hdate').textContent = [$('#today').textContent, hijri].filter(Boolean).join(' · ') + ', ' + city.n;
-  drawList(); drawSun(); drawQibla(); drawFive(); drawTable();
+  drawList(); drawSun(); drawQibla(); drawFive(); drawTable(); fitSeo(); // also runs at midnight, so a new month hides last month's table
 }
 
 /* desktop: the five paintings in a row; hover or focus shows each one as its line drawing */
@@ -279,7 +287,7 @@ async function drawTable(dir) {
     return `<tr class="${cls}" style="animation-delay:${Math.max(0, i - folded) * 18}ms"><th scope="row">${wd.format(utcNoon({ y, m, d })).replace('.', '')} ${d}</th>${KEYS.map((_, j) => `<td>${T[j] || '--:--'}</td>`).join('')}</tr>`;
   }).join('');
   const more = folded ? `<tr class="more"><td colspan="8"><button type="button" aria-expanded="false" data-n="${folded}">${t('table.more', { n: folded })}</button></td></tr>` : '';
-  box.innerHTML = `<table><caption class="sr">${t('table.cap', { m: title, c: city.n, z: city.z })}</caption><thead><tr><th scope="col">${t('table.date')}</th>${KEYS.map((_, j) => `<th scope="col">${pname(j)}</th>`).join('')}</tr></thead><tbody>${more}${rows}</tbody></table>`;
+  box.innerHTML = `<table><caption class="sr">${t('table.cap', { m: title, c: esc(city.n), z: city.z })}</caption><thead><tr><th scope="col">${t('table.date')}</th>${KEYS.map((_, j) => `<th scope="col">${pname(j)}</th>`).join('')}</tr></thead><tbody>${more}${rows}</tbody></table>`;
   stickTops();
 }
 $('#tbody').addEventListener('click', (e) => {
@@ -308,7 +316,7 @@ const stepsHtml = (T, { now = null, nxt = -1 } = {}) => PRAYER_IDX.map((k, i) =>
     + `<span class="tm">${T[k]}</span>${nxt === k ? '<span class="bar" aria-hidden="true">' + WALKER + '</span>' : ''}</li>`;
 }).join('');
 
-async function drawList() {
+function drawList() {
   const box = $('#list'), loading = state.status === 'loading';
   $('#sky').classList.toggle('loading', loading);
   if (loading) {
@@ -317,19 +325,13 @@ async function drawList() {
     box.innerHTML = [42, 46, 38, 58, 44].map((w, i) => `<li class="pr guide" aria-hidden="true"><span class="num">0${i + 1}</span><i class="rule" style="width:${w}%"></i><i class="rule"></i></li>`).join('');
     $('#extra').textContent = ''; return;
   }
-  const off = state.selOffset, isToday = off === 0;
-  let T = state.times;
-  if (!isToday) {
-    T = await timesFor(city.id, shift(state.today.y, state.today.m, state.today.d, off));
-    if (state.selOffset !== off) return; // another day was picked while loading
-  }
+  const T = state.times;
   $('#extra').textContent = extraLine(T);
   if (!T) {
-    const y = isToday ? state.today.y : shift(state.today.y, state.today.m, state.today.d, state.selOffset).y;
-    box.innerHTML = `<li class="state">${T === undefined || state.status === 'offline' ? t('offlinenodata') : t('nodata', { y })}</li>`;
+    box.innerHTML = `<li class="state">${state.status === 'offline' ? t('offlinenodata') : t('nodata', { y: state.today.y })}</li>`;
     return;
   }
-  box.innerHTML = isToday ? stepsHtml(T, { now: zoned(city.z).s, nxt: state.nextTomorrow ? -1 : state.next }) : stepsHtml(T);
+  box.innerHTML = stepsHtml(T, { now: zoned(city.z).s, nxt: state.nextTomorrow ? -1 : state.next });
   tick();
 }
 
@@ -409,7 +411,6 @@ function drawQibla() {
 
 /* ---------- location ---------- */
 const CHK = '<svg class="chk" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7"/></svg>';
-const esc = (x) => x.replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
 const norm = (x) => x.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 function drawCities() {
   if (!CITIES.length) { $('#cities').innerHTML = `<p class="empty">${t('city.loadfail')}</p>`; return; }
@@ -440,8 +441,9 @@ function drawCities() {
 }
 function markNear(map, near) {
   const hit = map.querySelector('.nm-hit'), ret = map.querySelector('.nm-ret');
-  hit.style.display = near ? '' : 'none';
-  if (!near) return;
+  const at = near && near.lat != null; // a city without coordinates keeps its chip but gets no map mark
+  hit.style.display = at ? '' : 'none';
+  if (!at) return;
   const [x, y] = mapXY(near);
   hit.setAttribute('cx', x); hit.setAttribute('cy', y);
   ret.style.setProperty('--rx', `${x}px`); ret.style.setProperty('--ry', `${y}px`);
@@ -456,7 +458,7 @@ async function drawMap(band, near) {
   if (!svg || !band.isConnected) return;
   const stops = HOPS.map((id) => CITIES.find((c) => c.id === id)).filter(Boolean);
   const rest = mapXY(stops[2] || CITIES[0]); // where the target sits when motion is reduced; markNear moves it to the suggestion
-  const dots = CITIES.map((c) => { const [x, y] = mapXY(c); return `<circle cx="${x}" cy="${y}" r="2"/>`; }).join('');
+  const dots = CITIES.filter((c) => c.lat != null).map((c) => { const [x, y] = mapXY(c); return `<circle cx="${x}" cy="${y}" r="2"/>`; }).join('');
   const hit = '<circle class="nm-hit" r="7"/>';
   const labs = stops.map((c, i) => {
     const [x, y] = mapXY(c), end = x > 800;
@@ -494,15 +496,19 @@ function renderLoc(animate) {
   $('#locbtn').setAttribute('aria-label', t('aria.loc', { c: shortName(city.n), z: city.z }));
   $('#mloc').textContent = `${city.n} · ${city.z}`;
   $('#curcity').textContent = t('city.current', { c: city.n, p: city.p, z: city.z });
-  // the city page's own text only fits while its city and language are shown
-  const seo = $('#seo');
-  if (seo) seo.hidden = city.id !== PAGE_CITY || LANG !== PAGE_LANG;
+  fitSeo();
+}
+// the city page's own text only fits while its city, language and month are shown (a page saved offline can be a month old)
+function fitSeo() {
+  const seo = $('#seo'); if (!seo) return;
+  const z = zoned(city.z);
+  seo.hidden = city.id !== PAGE_CITY || LANG !== PAGE_LANG || seo.dataset.ym !== `${z.y}-${z.m}`;
 }
 function applyCity(c, { save = true, animate = true } = {}) {
   city = c;
   if (save) { store.set('city', c.id); estimated = false; }
   setZone(c.z); renderLoc(animate); drawCities();
-  state.selOffset = 0; state.status = 'loading'; drawList();
+  state.status = 'loading'; drawList();
   loadToday(); drawMonth();
   // fetch next year too, so it is cached for offline use near the turn of the year
   const z = zoned(c.z); loadYear(c.id, z.y + 1);
@@ -512,7 +518,7 @@ function pickCity(c) {
   const prev = { c: city, est: estimated };
   setTimeout(() => {
     applyCity(c); go('home'); restart($('#locbtn'), 'pulse');
-    toast(c.n, { label: t('undo'), fn: () => { applyCity(prev.c, { save: !prev.est }); estimated = prev.est; renderLoc(true); if (!prev.est) store.set('city', prev.c.id); } }, t('k.city'));
+    toast(c.n, { label: t('undo'), fn: () => { applyCity(prev.c, { save: !prev.est }); estimated = prev.est; if (prev.est) store.set('city', ''); renderLoc(true); toast(prev.c.n, null, t('k.undone')); } }, t('k.city'));
   }, RM ? 0 : 380);
 }
 $('#q').addEventListener('input', drawCities);
@@ -549,9 +555,32 @@ const pinRO = new ResizeObserver(() => { const r = document.documentElement.styl
 pinRO.observe($('#cpin')); pinRO.observe($('.cside'));
 $('#cities').addEventListener('click', (e) => {
   const b = e.target.closest('.city'); if (!b) return;
-  const s = b.querySelector('small'); if (s) s.outerHTML = CHK;
-  buzz(10); pickCity(cityById(b.dataset.id));
+  const c = cityById(b.dataset.id);
+  if (c.id === city.id) return pickCity(c); // same city: nothing to confirm
+  confRow = b; b.classList.add('pending');
+  $('#ccfrom').textContent = city.n; $('#ccfromm').textContent = `${city.p} · ${city.z}`;
+  $('#ccto').textContent = c.n; $('#cctom').textContent = `${c.p} · ${c.z}`;
+  conf.showModal(); buzz(6);
 });
+/* confirm a tapped city first, so a stray tap while scrolling doesn't switch it */
+const conf = $('#cconf');
+let confRow = null;
+function shut(ok) {
+  if (!confRow) return;
+  const b = confRow; confRow = null;
+  const end = () => {
+    conf.classList.remove('out'); conf.close(); b.classList.remove('pending');
+    if (!ok) return;
+    const s = b.querySelector('small'); if (s) s.outerHTML = CHK;
+    buzz(10); pickCity(cityById(b.dataset.id));
+  };
+  if (RM) return end();
+  conf.classList.add('out'); setTimeout(end, 220); // the .out animation's length
+}
+conf.querySelector('form').addEventListener('submit', (e) => { e.preventDefault(); shut(e.submitter?.value === 'ok'); });
+conf.addEventListener('cancel', (e) => { e.preventDefault(); shut(false); }); // Esc / back gesture
+conf.addEventListener('click', (e) => { if (e.target === conf) shut(false); }); // tap on the scrim
+conf.addEventListener('close', () => { if (confRow) { confRow.classList.remove('pending'); confRow = null; } });
 
 /* optional GPS: permission is only requested on tap; coordinates are matched on-device and discarded */
 function nearest(lat, lon) {
@@ -584,7 +613,7 @@ $('#gps').addEventListener('click', () => {
     if (!c) return done(t('gps.unavail'));
     done(t('gps.found', { c: shortName(c.n) })); buzz(10); pickCity(c);
   }, (err) => done(t(err.code === 1 ? 'gps.denied' : err.code === 3 ? 'gps.timeout' : 'gps.unavail'), err.code === 1 ? 'off' : 'retry'),
-  { enableHighAccuracy: false, timeout: 10000, maximumAge: 600000 });
+    { enableHighAccuracy: false, timeout: 10000, maximumAge: 600000 });
 });
 
 
@@ -647,7 +676,7 @@ function drawLight(data, y, m, n, today) {
 /* five skies: the five paintings with the chosen day's times; hover or focus shows the line drawing */
 function drawSkies(T, label) {
   $('#msh').textContent = t('skies.title', { d: label });
-  $('#mskies').innerHTML = T ? PRAYER_IDX.map((k) => `<li><div class="th" tabindex="0" data-k="${k}" aria-label="${t('five.show', { n: pname(k) })}"><img class="thp" src="assets/senja/${ART[k]}.webp" alt="" loading="lazy"><img class="thk" src="assets/senja/${ART[k]}-lines.webp" alt="" loading="lazy"></div><span class="thl">${pname(k)} <span class="tht">${T[k]}</span></span></li>`).join('') : '';
+  $('#mskies').innerHTML = T ? PRAYER_IDX.map((k) => `<li><div class="th" role="img" tabindex="0" data-k="${k}" aria-label="${t('five.show', { n: pname(k) })}"><img class="thp" src="assets/senja/${ART[k]}.webp" alt="" loading="lazy"><img class="thk" src="assets/senja/${ART[k]}-lines.webp" alt="" loading="lazy"></div><span class="thl">${pname(k)} <span class="tht">${T[k]}</span></span></li>`).join('') : '';
 }
 
 function drawDay() {
@@ -671,7 +700,7 @@ $('#next').onclick = () => { mView.d = 0; mView.m++; if (mView.m > 12) { mView.m
 /* ---------- navigation ---------- */
 const ORDER = ['home', 'month', 'city'];
 let cur = 'home';
-const DESK = matchMedia('(min-width: 1024px)');
+const DESK = matchMedia('(min-width: 700px)');
 // desktop: city, language and theme live in the top bar, as in the design; on phones they sit on the painting
 const placeControls = () => (DESK.matches ? $('.rail') : $('#sky')).insertBefore($('.hdr-top'), DESK.matches ? null : $('#sky .plate'));
 placeControls();
@@ -680,7 +709,7 @@ DESK.addEventListener('change', placeControls);
 const HASH = { home: '', month: '#monthly', city: '#city' };
 const fromHash = () => Object.keys(HASH).find((k) => HASH[k] && HASH[k] === location.hash) || 'home';
 function go(id, { push = true } = {}) {
-  if (id === cur) return;
+  if (id === cur || !city) return; // no city list loaded: stay on home, which says so
   if (push && location.hash !== HASH[id]) history.pushState(null, '', HASH[id] || location.pathname + location.search);
   const dir = ORDER.indexOf(id) > ORDER.indexOf(cur) ? 'from-right' : 'from-left';
   cur = id;
@@ -731,7 +760,10 @@ $('#lang').addEventListener('click', () => { LANG = LANG === 'id' ? 'en' : 'id';
 
 /* ---------- connection ---------- */
 function net() { const n = $('#net'); if (navigator.onLine) { n.classList.remove('show'); return; } n.textContent = t('offline'); n.classList.add('show'); }
-addEventListener('online', () => { net(); toast(t('t.online'), null, t('k.net')); if (state.status === 'offline') { yearCache.clear(); loadToday(); } });
+addEventListener('online', () => {
+  if (!CITIES.length) return location.reload(); // the city list never loaded: nothing else can start without it
+  net(); toast(t('t.online'), null, t('k.net')); if (state.status === 'offline') { yearCache.clear(); loadToday(); }
+});
 addEventListener('offline', net);
 
 /* ---------- install prompt (Android/desktop Chromium; iOS uses Share > Add to Home Screen) ---------- */

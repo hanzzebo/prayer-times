@@ -26,8 +26,9 @@ export const I18N = {
     'month.prev': 'Bulan sebelumnya', 'month.next': 'Bulan berikutnya', 'month.today': 'Hari ini', 'five.title': 'Lima waktu sholat', 'bidh': 'Ayyamul Bidh', 'bidh.legend': 'Ayyamul Bidh, 13–15 {m}', 'sunnah': 'Senin & Kamis: puasa sunnah', 'light.title': 'Pergeseran bulan ini', 'light.sub': 'Bagaimana tiap waktu sholat bergeser dari awal sampai akhir bulan.', 'light.later': '{n} mnt lebih lambat', 'light.earlier': '{n} mnt lebih awal', 'light.same': 'Tetap sebulan', 'skies.title': 'Lima langit · {d}', 'table.date': 'Tanggal', 'table.more': 'Tampilkan {n} hari sebelumnya', 'table.less': 'Sembunyikan hari sebelumnya', 'table.cap': 'Jadwal sholat {m}, {c}, {z}', 'five.show': '{n}: tampilkan gambar garis',
     source: 'Sumber: Kemenag RI, lewat api.myquran.com',
     'tab.home': 'Harian', 'tab.month': 'Bulanan', 'tab.city': 'Kota',
-    undo: 'Batalkan', close: 'Tutup', 't.city': 'Menampilkan jadwal {c}', 't.online': 'Kembali online', 'k.city': 'Kota dipilih', 'k.lang': 'Bahasa', 'k.net': 'Koneksi', 'k.saved': 'Tersimpan', 't.lang': 'Bahasa Indonesia',
-    't.offline': 'Siap dipakai offline',
+    'conf.kick': 'Ganti kota?', 'conf.now': 'Sekarang', 'conf.new': 'Baru', 'conf.no': 'Batal', 'conf.ok': 'Pakai kota ini',
+    undo: 'Batalkan', 'k.undone': 'Dibatalkan, kembali ke', close: 'Tutup', 't.online': 'Kembali online', 'k.city': 'Kota dipilih', 'k.lang': 'Bahasa', 'k.net': 'Koneksi', 'k.saved': 'Tersimpan', 't.lang': 'Bahasa Indonesia',
+    't.offline': 'Siap dipakai offline', title: 'Jadwal Sholat',
     offline: 'Offline. Jadwal tetap jalan.',
   },
   en: {
@@ -57,8 +58,9 @@ export const I18N = {
     'month.prev': 'Previous month', 'month.next': 'Next month', 'month.today': 'Today', 'five.title': 'Five prayers', 'bidh': 'Ayyamul Bidh', 'bidh.legend': 'Ayyamul Bidh, 13–15 {m}', 'sunnah': 'Monday & Thursday: sunnah fasting', 'light.title': 'Month in light', 'light.sub': 'How each prayer time drifts from the first of the month to the last.', 'light.later': '{n} min later', 'light.earlier': '{n} min earlier', 'light.same': 'Same all month', 'skies.title': 'Five skies · {d}', 'table.date': 'Date', 'table.more': 'Show {n} earlier days', 'table.less': 'Hide earlier days', 'table.cap': 'Prayer times for {m}, {c}, {z}', 'five.show': '{n}: show the line drawing',
     source: 'Source: Kemenag RI, via api.myquran.com',
     'tab.home': 'Daily', 'tab.month': 'Monthly', 'tab.city': 'City',
-    undo: 'Undo', close: 'Close', 't.city': 'Showing times for {c}', 't.online': 'Back online', 'k.city': 'City set', 'k.lang': 'Language', 'k.net': 'Connection', 'k.saved': 'Saved', 't.lang': 'English',
-    't.offline': 'Ready to use offline',
+    'conf.kick': 'Change city?', 'conf.now': 'Current', 'conf.new': 'New', 'conf.no': 'Cancel', 'conf.ok': 'Use this city',
+    undo: 'Undo', 'k.undone': 'Undone, back to', close: 'Close', 't.online': 'Back online', 'k.city': 'City set', 'k.lang': 'Language', 'k.net': 'Connection', 'k.saved': 'Saved', 't.lang': 'English',
+    't.offline': 'Ready to use offline', title: 'Prayer Times',
     offline: 'Offline. Times still work.',
   },
 };
