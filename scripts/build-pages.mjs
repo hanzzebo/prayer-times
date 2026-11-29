@@ -17,10 +17,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { I18N } from '../js/i18n.js';
-
-export const SECTIONS = { id: 'jadwal-sholat/', en: 'en/prayer-times/' };
-const TZ = { WIB: 'Asia/Jakarta', WITA: 'Asia/Makassar', WIT: 'Asia/Jayapura' };
-const KEYS = ['imsak', 'subuh', 'terbit', 'dzuhur', 'ashar', 'maghrib', 'isya'];
+import { doy, KEYS, SECTIONS, zoned } from '../js/times.js';
 
 const S = {
   id: {
@@ -71,10 +68,6 @@ export function placeName(n, lang) {
   return `${n.replace(' Kab. ', ', ')} Regency`; // "Pulau Laut Kab. Natuna" -> "Pulau Laut, Natuna Regency"
 }
 
-function zonedYM(zone, now) {
-  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: TZ[zone], year: 'numeric', month: 'numeric' }).formatToParts(now).map((x) => [x.type, x.value]));
-  return { y: +p.year, m: +p.month };
-}
 const monthLabel = (lang, y, m) => new Intl.DateTimeFormat(S[lang].locale, { timeZone: 'UTC', month: 'long', year: 'numeric' }).format(new Date(Date.UTC(y, m - 1, 15)));
 
 /* replace exactly one match, so a change to index.html can't silently produce broken pages */
@@ -106,12 +99,12 @@ function page(shell, base, { lang, depth, city, title, desc, url, alt }) {
   let h = swap(shell, /<html lang="[a-z]+">/, () => `<html lang="${lang}"${city ? ` data-city="${esc(city)}"` : ''}>`);
   if (depth) h = swap(h, '<meta charset="utf-8">', () => `<meta charset="utf-8">\n<base href="${'../'.repeat(depth)}">`);
   h = swap(h, /<title>[^<]*<\/title>/, () => `<title>${esc(title)}</title>`);
-  h = swap(h, /<meta name="description" content="[^"]*">/, () => `<meta name="description" content="${esc(desc)}">\n${headTags(base, { lang, title, desc, url, alt })}`);
+  h = swap(h, /<meta name="description"\s+content="[^"]*">/, () => `<meta name="description" content="${esc(desc)}">\n${headTags(base, { lang, title, desc, url, alt })}`);
   return h;
 }
 
 function monthTable(lang, c, y, m, days) {
-  const s = S[lang], first = (Date.UTC(y, m - 1, 1) - Date.UTC(y, 0, 1)) / 864e5, n = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const s = S[lang], first = doy(y, m, 1), n = new Date(Date.UTC(y, m, 0)).getUTCDate();
   const wd = new Intl.DateTimeFormat(s.locale, { timeZone: 'UTC', weekday: 'short' });
   const rows = [];
   for (let d = 1; d <= n; d++) {
@@ -138,13 +131,13 @@ export function buildSite({ shell, cities, base, now = new Date(), daysOf }) {
   }
   const files = {};
   const sitemap = [];
-  const ym = zonedYM('WIB', now), lastmod = `${ym.y}-${String(ym.m).padStart(2, '0')}-01`;
+  const ym = zoned('WIB', now), lastmod = `${ym.y}-${String(ym.m).padStart(2, '0')}-01`;
   const urlEntry = (loc, alt) => `<url><loc>${esc(loc)}</loc><lastmod>${lastmod}</lastmod>${alt
     ? `<xhtml:link rel="alternate" hreflang="id" href="${esc(alt.id)}"/><xhtml:link rel="alternate" hreflang="en" href="${esc(alt.en)}"/><xhtml:link rel="alternate" hreflang="x-default" href="${esc(alt.id)}"/>`
     : ''}</url>`;
 
   // home page: same app, now with absolute canonical and link-preview tags
-  files['index.html'] = swap(shell, /<meta name="description" content="[^"]*">/, (tag) => {
+  files['index.html'] = swap(shell, /<meta name="description"\s+content="[^"]*">/, (tag) => {
     const title = shell.match(/<title>([^<]*)<\/title>/)[1], desc = tag.match(/content="([^"]*)"/)[1];
     return `${tag}\n${headTags(base, { lang: 'id', title, desc, url: base })}`;
   });
@@ -163,11 +156,11 @@ export function buildSite({ shell, cities, base, now = new Date(), daysOf }) {
 
     // one page per city
     for (const c of cities) {
-      const name = placeName(c.n, lang), { y, m } = zonedYM(c.z, now), month = monthLabel(lang, y, m);
+      const name = placeName(c.n, lang), { y, m } = zoned(c.z, now), month = monthLabel(lang, y, m);
       const alt = { id: abs(href('id', c)), en: abs(href('en', c)) };
       const days = daysOf(c.id, y);
       const siblings = byProv.get(c.p).filter((x) => x.id !== c.id).map((x) => `<li><a href="${href(lang, x)}">${esc(placeName(x.n, lang))}</a></li>`).join('');
-      const block = `<section class="seo" id="seo">\n<h1>${esc(s.h1(name))}</h1>\n<p>${esc(s.intro(name, c.p, c.z, month))}</p>\n`
+      const block = `<section class="seo" id="seo" data-ym="${y}-${m}">\n<h1>${esc(s.h1(name))}</h1>\n<p>${esc(s.intro(name, c.p, c.z, month))}</p>\n`
         + (days ? monthTable(lang, c, y, m, days) + '\n' : '')
         + (siblings ? `<h2>${esc(s.others(c.p))}</h2>\n<ul>${siblings}</ul>\n` : '')
         + `<p><a href="${SECTIONS[lang]}">${s.all}</a> · <a href="${href(other, c)}" hreflang="${other}">${s.switchTo}</a></p>\n</section>`;

@@ -40,6 +40,7 @@ test('city page opens the app on its city, pointed at the site root', () => {
   assert.match(html, /<a href="jadwal-sholat\/kab-bandung\/">Kabupaten Bandung<\/a>/);
   assert.match(html, /<a href="en\/prayer-times\/kota-bandung\/" hreflang="en">English<\/a>/);
   assert.equal((html.match(/<tr><th scope="row">/g) || []).length, 30); // November, in the city's zone
+  assert.match(html, /<section class="seo" id="seo" data-ym="2026-11">/); // app.js hides the table once the month is over
   assert.match(html, /<script type="module" src="js\/app.js"><\/script>/);
   assert.doesNotMatch(html, /(href|src)="\//); // the site lives under /<repo>/, so no root-absolute paths
 });
@@ -78,4 +79,10 @@ test('home page gets canonical and preview tags, list pages drop the app script'
 test('SITE_URL must be absolute https with a trailing slash', () => {
   assert.throws(() => build({ base: 'http://example.com/' }), /SITE_URL/);
   assert.throws(() => build({ base: 'https://example.com/repo' }), /SITE_URL/);
+});
+
+test('CSP hash matches the inline theme script, so reformatting index.html cannot silently block it', async () => {
+  const { createHash } = await import('node:crypto');
+  const script = shell.match(/<script>([\s\S]*?)<\/script>/)[1];
+  assert.match(shell, new RegExp(`'sha256-${createHash('sha256').update(script).digest('base64').replace(/[+/]/g, '\\$&')}'`));
 });
