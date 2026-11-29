@@ -12,6 +12,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { doy, KEYS } from '../js/times.js';
 
 const API = process.env.API_BASE || 'https://api.myquran.com/v2';
 const GEO = process.env.GEOCODE_BASE || 'https://nominatim.openstreetmap.org';
@@ -19,7 +20,6 @@ const OUT = path.resolve(process.env.OUT_DIR || 'data');
 const CONCURRENCY = Number(process.env.CONCURRENCY || 2);
 const PAUSE_MS = Number(process.env.PAUSE_MS || 300);
 const UA = `jadwal-sholat-pwa (+https://github.com/${process.env.GITHUB_REPOSITORY || 'unknown/unknown'})`;
-const KEYS = ['imsak', 'subuh', 'terbit', 'dzuhur', 'ashar', 'maghrib', 'isya'];
 
 const now = new Date();
 const YEARS = process.env.YEARS
@@ -28,6 +28,8 @@ const YEARS = process.env.YEARS
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const exists = (p) => fs.access(p).then(() => true, () => false);
+// write then rename: a crash mid-write leaves a stray .tmp (git-ignored), never a cut-off file CI would commit and keep
+const writeAtomic = async (p, body) => { await fs.writeFile(p + '.tmp', body); await fs.rename(p + '.tmp', p); };
 
 async function getJSON(url, tries = 4) {
   for (let i = 1; ; i++) {
@@ -62,10 +64,17 @@ function titleCase(s) {
     .replace(/^Kab\b\.?/, 'Kab.');
 }
 
-const doy = (y, m, d) => (Date.UTC(y, m - 1, d) - Date.UTC(y, 0, 1)) / 864e5;
 const daysIn = (y) => doy(y + 1, 1, 1);
 
-async function fetchYear(id, year) {
+// One request: has Kemenag published this year yet? Errors and empty months both mean no.
+export async function isPublished(id, year) {
+  try {
+    const json = await getJSON(`${API}/sholat/jadwal/${id}/${year}/01`, 2);
+    return !!(json && json.status && json.data && Array.isArray(json.data.jadwal) && json.data.jadwal.length);
+  } catch (e) { return false; }
+}
+
+export async function fetchYear(id, year) {
   const days = new Array(daysIn(year)).fill(null);
   let daerah = '';
   for (let m = 1; m <= 12; m++) {
@@ -112,6 +121,11 @@ async function main() {
 
   const list = await getJSON(`${API}/sholat/kota/semua`);
   if (!Array.isArray(list.data) || !list.data.length) throw new Error('city list is empty');
+  // future years: ask once with one city instead of 517 failing requests on every run until it's out
+  const probe = list.data[0].id;
+  for (const y of YEARS.filter((y) => y > now.getUTCFullYear())) {
+    if (!(await isPublished(probe, y))) { console.log(`${y} not published yet, skipping`); YEARS.splice(YEARS.indexOf(y), 1); }
+  }
   console.log(`${list.data.length} cities, years ${YEARS.join(', ')}`);
 
   const failures = [];
@@ -126,7 +140,7 @@ async function main() {
       try {
         const { days, daerah } = await fetchYear(id, year);
         await fs.mkdir(path.dirname(file), { recursive: true });
-        await fs.writeFile(file, JSON.stringify({ id, year, days }));
+        await writeAtomic(file, JSON.stringify({ id, year, days }));
         if (daerah) { city.p = titleCase(daerah); city.z = zoneOf(daerah); }
         fetched++;
         if (fetched % 25 === 0) console.log(`  ${fetched} city-years fetched`);
@@ -144,7 +158,7 @@ async function main() {
     for (const c of todo) {
       try {
         const ll = await geocode(c);
-        if (ll) { [c.lat, c.lon] = ll; delete c.geoFailed; }
+        if (ll) [c.lat, c.lon] = ll;
       } catch (err) { console.warn(`  ! geocode ${c.n}: ${err.message}`); }
       await sleep(1100); // Nominatim usage policy: max 1 request per second
     }
@@ -152,7 +166,7 @@ async function main() {
 
   const ids = new Set(list.data.map((c) => c.id));
   const out = [...known.values()].filter((c) => ids.has(c.id) && c.z).sort((a, b) => a.n.localeCompare(b.n, 'id'));
-  await fs.writeFile(citiesPath, JSON.stringify(out));
+  await writeAtomic(citiesPath, JSON.stringify(out));
   const withCoords = out.filter((c) => c.lat != null).length;
   console.log(`done: ${out.length} cities (${withCoords} with coordinates), ${fetched} city-years fetched, ${failures.length} failures`);
   if (!out.length) process.exit(1);

@@ -12,7 +12,7 @@ The app never calls a prayer-time API while you use it. A GitHub Actions workflo
 2. The workflow commits any new files to `data/`.
 3. It copies the app and the data into a site folder, builds the city pages (see below) and publishes it to GitHub Pages.
 
-The workflow runs on every push to `main` (pushes that only change Markdown files are skipped) and just after midnight WIB at the end of each month, so the city pages show the new month from the 1st. The script keeps files it has already downloaded, so a normal run only fetches what is missing. From November onward it also fetches the next year, so the schedule carries on past New Year.
+The workflow runs on every push to `main` (pushes that only change Markdown files are skipped), just after midnight WIB at the end of each month so the city pages show the new month from the 1st, again on the morning of the 1st in case that run was missed, and daily in December. The script keeps files it has already downloaded, so a normal run only fetches what is missing. From November onward it also fetches the next year, so the schedule carries on past New Year; until Kemenag publishes that year, the script checks one city and skips it. If the API is down, the deploy still goes ahead with the data already committed.
 
 The data comes in two shapes:
 
@@ -48,13 +48,13 @@ The countdown and the next prayer are worked out in the selected city's time zon
 
 ## Location and privacy
 
-On first launch the app guesses your city from the phone's time zone setting and asks you to confirm it. It asks for location permission only if you tap "Use my location". The nearest city is then found on the phone, and the coordinates are thrown away.
+On first launch the app guesses your city from the phone's time zone setting (Jakarta for WIB, Makassar for WITA, Jayapura for WIT) and saves nothing until you pick a city yourself. It asks for location permission only if you tap "Use my location". The nearest city is then found on the phone, and the coordinates are thrown away.
 
 The app only loads files from its own site. It has no analytics, sets no cookies and makes no requests to other services. The font and icons ship with the app. Your city, language and theme are kept in the browser's local storage on your phone.
 
 ## Interface
 
-The app speaks Bahasa Indonesia and English. It starts in the phone's language, and the globe button switches between them.
+The app speaks Bahasa Indonesia and English. It starts in Indonesian on a phone set to Indonesian and in English otherwise; a city page starts in its own language. The ID/EN button switches between them.
 
 The painting in the header is the next prayer's. To see a particular one, add `?prayer=fajr`, `dhuhr`, `asr`, `maghrib` or `isha` to the URL.
 
